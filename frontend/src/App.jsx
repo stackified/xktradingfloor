@@ -3,6 +3,7 @@ import { Helmet } from 'react-helmet-async';
 import AppRouter from './routes/Router.jsx';
 import './styles/globals.css';
 import { organizationJsonLd, websiteJsonLd } from './utils/structuredData.js';
+import { safeJsonLd } from './utils/safeJsonLd.js';
 
 // The prerendered homepage already carries these two blocks (written by
 // scripts/prerender.mjs, marked data-xk-static-ld). Every other page drops
@@ -17,10 +18,10 @@ function App() {
       {!hasStaticSiteLd && (
         <Helmet>
           <script type="application/ld+json">
-            {JSON.stringify(organizationJsonLd())}
+            {safeJsonLd(organizationJsonLd())}
           </script>
           <script type="application/ld+json">
-            {JSON.stringify(websiteJsonLd())}
+            {safeJsonLd(websiteJsonLd())}
           </script>
         </Helmet>
       )}

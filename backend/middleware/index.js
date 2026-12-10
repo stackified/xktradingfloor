@@ -16,11 +16,9 @@ const userAgentAndIp = () => (req, res, next) => {
 };
 
 middleware.push(
-    cors({
-        origin: true,
-        credentials: true,
-    })
+    cors(require("./corsOrigins").corsOptions)
 );
+middleware.push(require("./stripOperators.middleware"));
 middleware.push(useragent.express());
 middleware.push(helmet.contentSecurityPolicy({
 

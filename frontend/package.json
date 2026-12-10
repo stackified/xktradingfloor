@@ -16,7 +16,8 @@
     "deploy": "gh-pages -d docs",
     "clean": "rm -rf node_modules/.vite",
     "clean:win": "if exist node_modules\\.vite rmdir /s /q node_modules\\.vite",
-    "check:hydration": "node scripts/check-hydration.mjs"
+    "check:hydration": "node scripts/check-hydration.mjs",
+    "test:unit": "node --test tests/unit/"
   },
   "dependencies": {
     "@heroicons/react": "^2.1.5",

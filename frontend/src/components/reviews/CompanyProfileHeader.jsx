@@ -1,6 +1,6 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { repairStoredHtml } from "../../utils/richText.js";
+import { safeStoredHtml } from "../../utils/richText.js";
 import { isDesignedHtml } from "../../utils/designedHtml.js";
 import { m as motion } from "framer-motion";
 import { ExternalLink, ShieldCheck, Wallet, Clock, Globe, Layers, Server, TrendingUp } from "lucide-react";
@@ -166,7 +166,7 @@ function CompanyProfileHeader({ company, reviewAction = null }) {
           company.description && !isDesignedHtml(company.description) ? (
             <div
               className="rich-text-content text-sm sm:text-base text-gray-300"
-              dangerouslySetInnerHTML={{ __html: repairStoredHtml(company.description) }}
+              dangerouslySetInnerHTML={{ __html: safeStoredHtml(company.description) }}
             />
           ) : (
             <p className="text-sm sm:text-base text-gray-300 leading-relaxed">
