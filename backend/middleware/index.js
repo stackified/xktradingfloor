@@ -21,6 +21,7 @@ middleware.push(
         credentials: true,
     })
 );
+middleware.push(require("./stripOperators.middleware"));
 middleware.push(useragent.express());
 middleware.push(helmet.contentSecurityPolicy({
 
