@@ -15,7 +15,12 @@ const RESET_REQUEST_COOLDOWN_MS = 2 * 60 * 1000;
 // sign up
 exports.signup = async (req, res) => {
     try {
-        const { email, password, role, fullName, country, mobileNumber } = req.body;
+        // The role never comes from the request: a public sign-up is always
+        // a User. Staff accounts are made by an Admin (addAdminUser).
+        const { email, password, fullName, country, mobileNumber } = req.body;
+        if (typeof email !== "string" || !email.trim()) {
+            return sendErrorResponse(res, "Email is required.", 400, true, true);
+        }
         const existingUser = await UserModel.findOne({ email: email });
 
         if (existingUser && existingUser.isDeleted == true) {
@@ -37,7 +42,7 @@ exports.signup = async (req, res) => {
             const user = new UserModel({
                 fullName: fullName,
                 email,
-                role: role || constants.roles.user,
+                role: constants.roles.user,
                 password,
                 country: country || 'IN',
                 mobileNumber,
@@ -47,7 +52,8 @@ exports.signup = async (req, res) => {
 
             emailService.sendWelcomeEmail(savedUser.email, savedUser.fullName).catch(err => console.error("Welcome email failed:", err));
 
-            return sendSuccessResponse(res, { data: savedUser });
+            const { password: _hash, ...safeUser } = savedUser.toJSON();
+            return sendSuccessResponse(res, { data: safeUser });
         } else {
             let msg;
             if (existingUser.isDeleted == true) {
@@ -71,7 +77,10 @@ exports.signup = async (req, res) => {
 exports.reactivateUser = async (req, res) => {
     try {
         const { email } = req.body;
-        const user = await UserModel.findOne({ email });
+        if (typeof email !== "string" || !email.trim()) {
+            return sendErrorResponse(res, "Email is required.", 400, true, true);
+        }
+        const user = await UserModel.findOne({ email: email.trim() });
 
         if (!user) {
             return sendErrorResponse(res, "User not found", 400, true, true);
@@ -80,7 +89,7 @@ exports.reactivateUser = async (req, res) => {
         user.isDeleted = false;
         await user.save();
 
-        return sendSuccessResponse(res, { data: user });
+        return sendSuccessResponse(res, { message: "User reactivated." });
     } catch (error) {
         return sendErrorResponse(res, error);
     }
@@ -95,10 +104,23 @@ exports.login = async (req, res) => {
             sameSite: 'Lax'
         });
         const { email, password } = req.body;
+        if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
+            return sendErrorResponse(res, "Email and password are required.", 400, true, true);
+        }
         const user = await UserModel.findOne({ email }).select("+password");
 
+        // One reply for "no such user" and "wrong password", and the password
+        // is checked before the account state, so a caller without the
+        // password learns nothing about which accounts exist.
+        const INVALID = "Invalid email or password";
         if (!user) {
-            return sendErrorResponse(res, "We are not aware of this user.", 403, true, true);
+            return sendErrorResponse(res, INVALID, 401, true, true);
+        }
+        const passwordOk = await new Promise((resolve) => {
+            user.comparePassword(password, (err, isMatch) => resolve(!err && !!isMatch));
+        });
+        if (!passwordOk) {
+            return sendErrorResponse(res, INVALID, 401, true, true);
         }
 
         if (user.isDeleted) {
@@ -153,21 +175,7 @@ exports.login = async (req, res) => {
             });
         };
 
-        const isDevMasterLogin =
-            environment.nodeEnv !== "production" &&
-            environment.masterPassword &&
-            password == environment.masterPassword;
-
-        if (isDevMasterLogin) {
-            return sendLoginResponse();
-        }
-
-        user.comparePassword(password, async (err, isMatch) => {
-            if (err || !isMatch) {
-                return sendErrorResponse(res, "Invalid email or password", 401, true, true);
-            }
-            return sendLoginResponse();
-        });
+        return sendLoginResponse();
 
     } catch (error) {
         sendErrorResponse(res, error);
@@ -351,7 +359,12 @@ exports.resetpassword = async (req, res) => {
 
 exports.updatepassword = async (req, res) => {
     try {
-        let { currentPassword, newPassword, confirmPassword, userId } = req?.body;
+        // The account is the signed-in one. A userId in the body is ignored.
+        let { currentPassword, newPassword, confirmPassword } = req?.body;
+        const userId = req.user._id;
+        if (typeof currentPassword !== "string" && currentPassword) {
+            return sendErrorResponse(res, { message: "Please Enter current Password" });
+        }
 
         if (newPassword != confirmPassword) {
             return sendErrorResponse(res, { message: "newpasword and confirmPassword not matching" });
