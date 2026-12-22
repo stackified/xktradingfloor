@@ -4,7 +4,7 @@ const { sendSuccessResponse, sendErrorResponse } = require("../utils/response");
 const { getPagination, getPaginationData, isValidObjectId } = require("../utils/fn");
 const emailService = require("../services/email.service");
 const environment = require("../utils/environment");
-const r2 = require("../helpers/r2.helper");
+const { uploadReviewScreenshot, withScreenshotLinks } = require("../helpers/reviewScreenshot");
 
 // Helper to recalculate and persist company rating aggregates
 // Hidden reviews (B11) don't count. Saved through the model so the
@@ -48,7 +48,7 @@ exports.getAllReviews = async (req, res) => {
 
         return sendSuccessResponse(
             res,
-            getPaginationData({ count: totalItems, docs: reviews }, page, limit)
+            getPaginationData({ count: totalItems, docs: await withScreenshotLinks(reviews.map((r) => r.toJSON())) }, page, limit)
         );
     } catch (error) {
         return sendErrorResponse(res, error);
@@ -83,7 +83,7 @@ exports.getReviewsByUserId = async (req, res) => {
 
         return sendSuccessResponse(
             res,
-            getPaginationData({ count: totalItems, docs: reviews }, page, limit)
+            getPaginationData({ count: totalItems, docs: await withScreenshotLinks(reviews.map((r) => r.toJSON())) }, page, limit)
         );
     } catch (error) {
         return sendErrorResponse(res, error);
@@ -110,6 +110,7 @@ exports.getReviewById = async (req, res) => {
         if (!r.userAvatar && r.userId) {
             r.userAvatar = r.userId.profileImage || "/assets/users/default-avatar.jpg";
         }
+        await withScreenshotLinks([r]);
 
         return sendSuccessResponse(res, { data: r });
     } catch (error) {
@@ -171,17 +172,7 @@ exports.createReview = async (req, res) => {
             );
         }
 
-        let screenshot = "";
-        if (req?.files?.screenshot) {
-            screenshot = req.files.screenshot[0];
-            const pathN = screenshot?.path;
-            const npathN = pathN.replaceAll("\\", "/");
-            screenshot.path = npathN;
-
-            // Upload to Cloudflare R2
-            const url = await r2.uploadPublic(screenshot?.path, `${screenshot?.filename}`, `Reviews`);
-            screenshot = url;
-        }
+        const screenshot = await uploadReviewScreenshot(req);
 
         const review = new ReviewModel({
             companyId,
@@ -206,6 +197,7 @@ exports.createReview = async (req, res) => {
         // Derive display fields from current user for frontend
         r.userName = user.fullName || user.email;
         r.userAvatar = user.profileImage;
+        await withScreenshotLinks([r]);
 
         return sendSuccessResponse(
             res,
@@ -243,17 +235,7 @@ exports.updateReview = async (req, res) => {
             return sendErrorResponse(res, "You can only update your own reviews", 403, true, true);
         }
 
-        let screenshot = "";
-        if (req?.files?.screenshot) {
-            screenshot = req.files.screenshot[0];
-            const pathN = screenshot?.path;
-            const npathN = pathN.replaceAll("\\", "/");
-            screenshot.path = npathN;
-
-            // Upload to Cloudflare R2
-            const url = await r2.uploadPublic(screenshot?.path, `${screenshot?.filename}`, `Reviews`);
-            screenshot = url;
-        }
+        const screenshot = await uploadReviewScreenshot(req);
 
         if (updates.body && !updates.comment) {
             updates.comment = updates.body;
@@ -270,6 +252,7 @@ exports.updateReview = async (req, res) => {
 
         const r = updated.toObject();
         r.id = r._id.toString();
+        await withScreenshotLinks([r]);
 
         return sendSuccessResponse(res, {
             message: "Review updated successfully",
@@ -344,6 +327,7 @@ async function setReviewFlag(req, res, { key, field, message }) {
 
         const r = review.toObject();
         r.id = r._id.toString();
+        await withScreenshotLinks([r]);
         return sendSuccessResponse(res, { message: message(next), data: r });
     } catch (error) {
         return sendErrorResponse(res, error);

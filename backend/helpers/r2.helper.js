@@ -279,6 +279,19 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
         return getSignedUrl(r2ClientObj, command, { expiresIn: Math.min(expiresIn, MAX_SIGNED_SECONDS) });
     },
 
+    // Says if the private bucket holds a key. False also when no separate
+    // private bucket is set. Errors other than "not found" are thrown.
+    privateObjectExists: async (key) => {
+        if (!environment.r2.privateBucketName) return false;
+        try {
+            await r2ClientObj.send(new HeadObjectCommand({ Bucket: environment.r2.privateBucketName, Key: key }));
+            return true;
+        } catch (error) {
+            if (error?.$metadata?.httpStatusCode === 404) return false;
+            throw error;
+        }
+    },
+
     privateBucketName: privateBucket,
 
     PUBLIC_CACHE_CONTROL,
