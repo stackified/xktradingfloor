@@ -41,11 +41,20 @@ async function consumeRateLimit(key, maxAttempts, windowMs) {
 
 function rateLimit(keyPrefix, maxAttempts, windowMs, getKey) {
     return async (req, res, next) => {
-        const result = await consumeRateLimit(
-            `${keyPrefix}:${getKey(req)}`,
-            maxAttempts,
-            windowMs
-        );
+        let result;
+        try {
+            result = await consumeRateLimit(
+                `${keyPrefix}:${getKey(req)}`,
+                maxAttempts,
+                windowMs
+            );
+        } catch (error) {
+            // A database error here must not crash the process (an async
+            // middleware rejection is unhandled in Express 4). Let the
+            // request go on; the handler fails by itself if the database is down.
+            console.error("Rate limit check failed:", error.message);
+            return next();
+        }
 
         if (!result.allowed) {
             res.setHeader("Retry-After", String(Math.ceil(result.retryAfterMs / 1000)));
@@ -90,6 +99,27 @@ module.exports = {
         10,
         60 * 60 * 1000,
         getClientIp
+    ),
+    // Sign-in: 10 tries per IP per 15 minutes.
+    loginLimiter: rateLimit(
+        "login-ip",
+        10,
+        15 * 60 * 1000,
+        getClientIp
+    ),
+    // Sign-up: 5 new accounts per IP per hour.
+    signupLimiter: rateLimit(
+        "signup-ip",
+        5,
+        60 * 60 * 1000,
+        getClientIp
+    ),
+    // Change password: 5 tries per signed-in user per 15 minutes.
+    updatePasswordLimiter: rateLimit(
+        "update-password",
+        5,
+        15 * 60 * 1000,
+        (req) => String(req.user?._id || getClientIp(req))
     ),
     resetPasswordLimiter: rateLimit(
         "reset-ip",
