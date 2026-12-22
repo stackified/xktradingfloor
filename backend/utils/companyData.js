@@ -171,4 +171,39 @@ function readCompanyData(body = {}, existing = {}) {
 // Fields only an Admin may set (they move rankings).
 const ADMIN_ONLY_FIELDS = ["trusted", "scoreInputs"];
 
-module.exports = { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS };
+const licenceKey = (l) =>
+    [l?.regulator, l?.country, l?.licenceNumber].map((v) => String(v || "").trim().toLowerCase()).join("|");
+
+// The licence tier carries up to 35 of the 100 TrustScore points, so only an
+// Admin sets it. For anyone else a licence keeps the tier it already has on
+// the company; a new licence starts as "unverified".
+function lockLicenceTiers(licences, existingLicences = []) {
+    const known = new Map((existingLicences || []).map((l) => [licenceKey(l), l.tier]));
+    return licences.map((l) => ({ ...l, tier: known.get(licenceKey(l)) || "unverified" }));
+}
+
+// Fields a requester never sets on a company request: identity, ownership,
+// state, counters and everything that moves the ranking.
+const REQUEST_BLOCKED_FIELDS = [
+    "_id", "id", "addedBy", "adminId", "status", "createdAt", "updatedAt",
+    "trusted", "scoreInputs", "trustScore", "ratingsAggregate", "totalReviews",
+    "isDeleted", "logo", "logoThumb",
+];
+
+// Removes every key that holds a dot, at any depth. The model expands a key
+// such as "a.b" into the nested field a.b, so a dotted key would pass a check
+// that looks at exact field names only.
+function dropDottedKeys(value, depth = 0) {
+    if (value === null || typeof value !== "object" || depth > 20) return value;
+    if (Array.isArray(value)) {
+        value.forEach((item) => dropDottedKeys(item, depth + 1));
+        return value;
+    }
+    for (const key of Object.keys(value)) {
+        if (key.includes(".")) delete value[key];
+        else dropDottedKeys(value[key], depth + 1);
+    }
+    return value;
+}
+
+module.exports = { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, REQUEST_BLOCKED_FIELDS, dropDottedKeys };

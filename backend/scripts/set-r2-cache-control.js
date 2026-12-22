@@ -63,6 +63,8 @@ async function* listKeys(prefix) {
                     CopySource: `/${bucket}/${encodeURIComponent(key).replace(/%2F/g, "/")}`,
                     MetadataDirective: "REPLACE",
                     ContentType: contentType,
+                    // Keep SVG and unknown types as downloads (REPLACE would drop the header).
+                    ...(r2.objectHeadersFor(key).ContentDisposition ? { ContentDisposition: "attachment" } : {}),
                     CacheControl: CACHE,
                     Metadata: head.Metadata || {},
                 }));

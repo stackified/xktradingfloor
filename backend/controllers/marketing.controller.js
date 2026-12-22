@@ -76,7 +76,8 @@ exports.sendBulkEmail = async (req, res) => {
         if (req.files && req.files.file && req.files.file[0] && fs.existsSync(req.files.file[0].path)) {
             fs.unlinkSync(req.files.file[0].path);
         }
-        res.status(500).json({ message: "Failed to send campaign.", error: error.message });
+        console.error("Failed to send campaign.", error.message);
+        res.status(500).json({ message: "Failed to send campaign." });
     }
 };
 
@@ -85,7 +86,8 @@ exports.getCampaignHistory = async (req, res) => {
         const history = await marketingService.getCampaignHistory();
         res.status(200).json(history);
     } catch (error) {
-        res.status(500).json({ message: "Failed to fetch history.", error: error.message });
+        console.error("Failed to fetch history.", error.message);
+        res.status(500).json({ message: "Failed to fetch history." });
     }
 };
 
@@ -95,7 +97,8 @@ exports.saveDraft = async (req, res) => {
         const draft = await marketingService.saveDraft(subject, body, req.user ? req.user._id : null);
         res.status(201).json({ message: "Draft saved.", draft });
     } catch (error) {
-        res.status(500).json({ message: "Failed to save draft.", error: error.message });
+        console.error("Failed to save draft.", error.message);
+        res.status(500).json({ message: "Failed to save draft." });
     }
 };
 

@@ -6,7 +6,7 @@ const constants = require("../utils/constants");
 const r2 = require("../helpers/r2.helper");
 const { PUBLIC_USER_FIELDS, publicUser, plainExcerpt } = require("../utils/publicData");
 const { sanitizeHtml } = require("../utils/sanitizeHtml");
-const { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS } = require("../utils/companyData");
+const { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, dropDottedKeys, REQUEST_BLOCKED_FIELDS } = require("../utils/companyData");
 const { uploadOptionalPublic } = require("../utils/uploads");
 const { requestSiteRebuild } = require("../services/siteRebuild.service");
 
@@ -30,6 +30,12 @@ function structuredInput(req, existing) {
         const error = new CompanyInputError("Only an Admin can change the Trusted flag and the TrustScore scores.");
         error.status = 403;
         throw error;
+    }
+    // The licence tier carries up to 35 of the 100 TrustScore points, so only
+    // an Admin sets it. From anyone else a licence keeps the tier it already
+    // has on this company; a new licence starts as "unverified".
+    if (data.licences && req.user?.role !== constants.roles.admin) {
+        data.licences = lockLicenceTiers(data.licences, existing?.licences);
     }
     return data;
 }
@@ -227,6 +233,15 @@ exports.getCompanyById = async (req, res) => {
             return sendErrorResponse(res, "Company not found", 404, true, true);
         }
 
+        // A request that staff have not approved is visible to staff and to
+        // the user who sent it, not to every signed-in account.
+        if (company.status !== 'approved' && !isStaffUser(req.user)) {
+            const owner = String(company.addedBy?._id || company.addedBy || "");
+            if (!owner || owner !== String(req.user?._id || "")) {
+                return sendErrorResponse(res, "Company not found", 404, true, true);
+            }
+        }
+
         const reviews = publicReviews(
             await ReviewModel.find({ companyId: company._id }).populate("userId", PUBLIC_USER_FIELDS).lean(),
             req.user
@@ -293,6 +308,7 @@ exports.createCompany = async (req, res) => {
         };
 
         const logoThumb = logo ? await uploadOptionalPublic(req, "logoThumb", "Companies") : "";
+        dropDottedKeys(req.body);
         const companyData = {
             ...req.body,
             ...structuredInput(req),
@@ -555,10 +571,15 @@ exports.requestCompanyAddition = async (req, res) => {
             logo = url;
         }
 
-        const { trusted, scoreInputs, trustScore, ...requestBody } = req.body || {};
+        const requestBody = dropDottedKeys({ ...(req.body || {}) });
+        for (const field of REQUEST_BLOCKED_FIELDS) delete requestBody[field];
+        // Licences, challenges and the other structured fields pass the same
+        // checks as a staff edit. A requester's licence tier is "unverified".
+        const structured = structuredInput({ body: requestBody, user: req.user });
         const logoThumb = logo ? await uploadOptionalPublic(req, "logoThumb", "CompanyRequests") : "";
         const companyData = {
             ...requestBody,
+            ...structured,
             logoThumb,
             description: sanitizeHtml(req.body.description),
             addedBy: userId,
@@ -581,6 +602,6 @@ exports.requestCompanyAddition = async (req, res) => {
             data: companyObj
         }, 201);
     } catch (error) {
-        return sendErrorResponse(res, error);
+        return companyInputError(res, error);
     }
 };

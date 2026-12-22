@@ -172,6 +172,38 @@ const getViewerIdentifier = (req) => {
     return `anon_${identifier}`;
 };
 
+// Counts one view per viewer. One atomic update: the counter cannot lose
+// counts under load, and the list of recent viewers (used only to avoid
+// counting the same visitor twice) is capped, so a post's document cannot be
+// grown without limit by requests with changing User-Agent headers.
+const authorEditNeedsReview = (currentStatus, updateData) =>
+    currentStatus === 'published' && Object.keys(updateData || {}).some((key) => key !== 'status');
+exports.authorEditNeedsReview = authorEditNeedsReview;
+
+const MAX_RECENT_VIEWERS = 500;
+exports.countView = countView;
+async function countView(blog, viewerId) {
+    try {
+        const result = await BlogModel.updateOne(
+            { _id: blog._id, "viewedBy.identifier": { $ne: viewerId } },
+            {
+                $inc: { views: 1 },
+                $push: {
+                    viewedBy: {
+                        $each: [{ identifier: viewerId, viewedAt: new Date() }],
+                        $slice: -MAX_RECENT_VIEWERS,
+                    },
+                },
+            },
+            { timestamps: false }
+        );
+        if (result && result.modifiedCount) blog.views = (blog.views || 0) + 1;
+    } catch (error) {
+        // A view that is not counted must never break the page.
+        console.error("View count failed:", error.message);
+    }
+}
+
 const RESTRICTED_FIELDS = [
     // 'status', // Users need to be able to change status (draft/published)
     'publishedAt',
@@ -401,28 +433,7 @@ exports.getBlogById = async (req, res) => {
         // Get unique identifier for this viewer
         const viewerId = getViewerIdentifier(req);
 
-        // Check if this viewer has already viewed this blog
-        const hasViewed = blog.viewedBy && blog.viewedBy.some(
-            view => view.identifier === viewerId
-        );
-
-        // Only increment views if this is a new viewer
-        if (!hasViewed) {
-            // Initialize viewedBy array if it doesn't exist
-            if (!blog.viewedBy) {
-                blog.viewedBy = [];
-            }
-
-            // Add this viewer to the viewedBy array
-            blog.viewedBy.push({
-                identifier: viewerId,
-                viewedAt: new Date()
-            });
-
-            // Increment view count
-            blog.views += 1;
-            await blog.save();
-        }
+        await countView(blog, viewerId);
 
         return sendSuccessResponse(res, { data: transformBlogForResponse(blog) });
     } catch (error) {
@@ -448,28 +459,7 @@ exports.getBlogBySlug = async (req, res) => {
         // Get unique identifier for this viewer
         const viewerId = getViewerIdentifier(req);
 
-        // Check if this viewer has already viewed this blog
-        const hasViewed = blog.viewedBy && blog.viewedBy.some(
-            view => view.identifier === viewerId
-        );
-
-        // Only increment views if this is a new viewer
-        if (!hasViewed) {
-            // Initialize viewedBy array if it doesn't exist
-            if (!blog.viewedBy) {
-                blog.viewedBy = [];
-            }
-
-            // Add this viewer to the viewedBy array
-            blog.viewedBy.push({
-                identifier: viewerId,
-                viewedAt: new Date()
-            });
-
-            // Increment view count
-            blog.views += 1;
-            await blog.save();
-        }
+        await countView(blog, viewerId);
 
         return sendSuccessResponse(res, { data: transformBlogForResponse(blog) });
     } catch (error) {
@@ -541,6 +531,12 @@ exports.updateBlog = async (req, res) => {
             });
             if (updateData.status !== undefined && updateData.status !== 'draft') {
                 delete updateData.status;
+            }
+            // Only staff publish (B3). An approved post that its author then
+            // changes goes back to draft, so staff see the new text before
+            // it is live again.
+            if (authorEditNeedsReview(blog.status, updateData)) {
+                updateData.status = 'draft';
             }
 
             // If user is publishing/unpublishing, handle publishedAt

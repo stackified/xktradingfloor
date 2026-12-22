@@ -18,5 +18,6 @@ router.post("/reset-password", resetPasswordLimiter, authCtrl.resetpassword);
 router.post("/update-password", authentication, updatePasswordLimiter, authCtrl.updatepassword);
 // reactivateUser moved to /api/admin/users/reactivateUser (Admin only).
 router.post("/login", loginLimiter, authCtrl.login);
+router.post("/logout", authentication, authCtrl.logout);
 
 module.exports = router;

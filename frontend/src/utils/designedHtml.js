@@ -36,6 +36,7 @@
 // "On this page" contents all see the real text.
 
 import DOMPurify from "dompurify";
+import { cssForStyleTag } from "./safeCss.js";
 
 const DESIGN_ATTR = "data-xk-design";
 const CLASS_PREFIX = "xkd-";
@@ -452,7 +453,7 @@ export function renderDesignedHtml(stored, { pageTitle } = {}) {
     .map((c) => CLASS_PREFIX + c)
     .join(" ");
 
-  const css = baseCss(scope, site) + scopeCss(rawCss, scope, { site });
+  const css = cssForStyleTag(baseCss(scope, site) + scopeCss(rawCss, scope, { site }));
 
   return {
     html: body.innerHTML,

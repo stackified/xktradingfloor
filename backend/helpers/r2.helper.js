@@ -1,5 +1,4 @@
 const fs = require("fs");
-const AWS = require("aws-sdk");
 const path = require("path");
 const environment = require("../utils/environment");
 const { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, HeadObjectCommand, ListObjectsV2Command, CopyObjectCommand, ListObjectsCommand } = require("@aws-sdk/client-s3");
@@ -57,8 +56,21 @@ const r2ClientObj = new S3Client({
 // through short-lived signed links. Until that bucket is configured they
 // stay in the main bucket, as before.
 const privateBucket = () => environment.r2.privateBucketName || environment.r2.bucketName;
+// Where a NEW private document goes. In production there is no fallback: a
+// broker statement or a payout proof is never written to the public bucket.
+// Reads keep the fallback above, so documents stored before the private
+// bucket existed can still be opened by staff.
+const privateBucketForUpload = () => {
+    if (environment.r2.privateBucketName) return environment.r2.privateBucketName;
+    if (process.env.NODE_ENV === "production") {
+        throw new Error("Private storage is not configured (R2_PRIVATE_BUCKET_NAME).");
+    }
+    return environment.r2.bucketName;
+};
 if (!environment.r2.privateBucketName) {
-    console.warn("WARNING: R2_PRIVATE_BUCKET_NAME is not set; private documents are stored in the public bucket.");
+    console.warn(process.env.NODE_ENV === "production"
+        ? "WARNING: R2_PRIVATE_BUCKET_NAME is not set; uploads of private documents are refused until it is set."
+        : "WARNING: R2_PRIVATE_BUCKET_NAME is not set; private documents are stored in the public bucket.");
 }
 
 // Public uploads never change under the same key (B8).
@@ -165,10 +177,11 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
             }
 
             const key = `${folder}/${fileName}`;
+            const bucket = privateBucketForUpload();
             const fileContent = fs.readFileSync(file);
 
             const command = new PutObjectCommand({
-                Bucket: privateBucket(),
+                Bucket: bucket,
                 Key: key,
                 Body: fileContent,
                 ...objectHeadersFor(fileName),
@@ -512,6 +525,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
 
 r2.contentTypeFor = contentTypeFor;
 r2.objectHeadersFor = objectHeadersFor;
+r2.privateBucketForUpload = privateBucketForUpload;
 
 module.exports = r2;
 

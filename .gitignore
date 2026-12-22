@@ -55,3 +55,5 @@ frontend/pnpm-debug.log*
 # OS
 Thumbs.db
 
+# Prerender results, read by the deploy guard (scripts/check-prerender.mjs)
+frontend/.prerender-status/
