@@ -4,6 +4,7 @@ const { sendSuccessResponse, sendErrorResponse } = require("../utils/response");
 const { getPagination, getPaginationData, escapeRegex, isValidObjectId } = require("../utils/fn");
 const constants = require("../utils/constants");
 const r2 = require("../helpers/r2.helper");
+const { withScreenshotLinks } = require("../helpers/reviewScreenshot");
 const { PUBLIC_USER_FIELDS, publicUser, plainExcerpt } = require("../utils/publicData");
 const { sanitizeHtml } = require("../utils/sanitizeHtml");
 const { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, dropDottedKeys, REQUEST_BLOCKED_FIELDS } = require("../utils/companyData");
@@ -246,6 +247,8 @@ exports.getCompanyById = async (req, res) => {
             await ReviewModel.find({ companyId: company._id }).populate("userId", PUBLIC_USER_FIELDS).lean(),
             req.user
         );
+        // Only staff and the reviewer still have a screenshot at this point.
+        await withScreenshotLinks(reviews);
         const reviewers = reviews.map(r => r.userId);
         const { ratingsAggregate, totalReviews } = ratingOf(reviews);
 
