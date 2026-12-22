@@ -228,7 +228,8 @@ try {
       const s = document.createElement("script");
       s.type = "application/ld+json";
       s.setAttribute("data-xk-static-ld", "");
-      s.textContent = JSON.stringify(data);
+      // "<" escaped so the data can never close the script tag (see src/utils/safeJsonLd.js).
+      s.textContent = JSON.stringify(data).replace(/[<>]/g, (ch) => "\\u00" + ch.charCodeAt(0).toString(16));
       document.head.appendChild(s);
     }
   }, [siteLd.organization, siteLd.website]);

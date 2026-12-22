@@ -4,6 +4,7 @@
 // do not pull Tiptap into their chunk.
 
 import { isDesignedHtml, renderDesignedHtml, designedText } from "./designedHtml.js";
+import { sanitizeRichHtml } from "./sanitizeHtml.js";
 
 // Cheap heuristic: does this plain text contain HTML tags?
 const HTML_SOURCE_RE =
@@ -110,7 +111,7 @@ export function prepareArticle(content, { pageTitle } = {}) {
     return { html: "", headings: designed.headings, designed };
   }
   const repaired = repairStoredHtml(content || "");
-  if (typeof DOMParser === "undefined") return { html: repaired, headings: [] };
+  if (typeof DOMParser === "undefined") return { html: sanitizeRichHtml(repaired), headings: [] };
 
   const doc = new DOMParser().parseFromString(repaired, "text/html");
   const body = doc.body;
@@ -170,7 +171,8 @@ export function prepareArticle(content, { pageTitle } = {}) {
     headings.push({ id, text, level: el.tagName === "H2" ? 2 : 3 });
   });
 
-  return { html: body.innerHTML.trim(), headings };
+  // Sanitised last, after every repair and tidy step above.
+  return { html: sanitizeRichHtml(body.innerHTML.trim()), headings };
 }
 
 // Words in the article body, for "N min read".
@@ -181,4 +183,10 @@ export function readingMinutes(content) {
     : repairStoredHtml(content).replace(/<[^>]*>/g, " ");
   const words = text.split(/\s+/).filter(Boolean).length;
   return words ? Math.max(1, Math.round(words / 220)) : null;
+}
+
+// Stored HTML for a direct dangerouslySetInnerHTML render (company
+// descriptions): repaired, then sanitised.
+export function safeStoredHtml(content) {
+  return sanitizeRichHtml(repairStoredHtml(content || ""));
 }

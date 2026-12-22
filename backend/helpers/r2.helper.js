@@ -142,7 +142,20 @@ const CONTENT_TYPES = {
 };
 
 const contentTypeFor = (fileName) =>
-    CONTENT_TYPES[path.extname(String(fileName || "")).toLowerCase()] || "application/octet-stream";
+    CONTENT_TYPES[path.extname(String(fileName || "")).toLowerCase()] || "application/octet-stream";
+
+// Headers for an uploaded object. An SVG can hold script, and any signed-in
+// user can upload one, so it is stored as a download: <img src> still draws
+// it, but opening the file URL no longer runs it as a page on the asset
+// domain. Files of an unknown type (served as application/octet-stream) are
+// downloads too, so a browser never sniffs and renders them.
+const objectHeadersFor = (fileName) => {
+    const ContentType = contentTypeFor(fileName);
+    if (ContentType === "image/svg+xml" || ContentType === "application/octet-stream") {
+        return { ContentType, ContentDisposition: "attachment" };
+    }
+    return { ContentType };
+};
 
 const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => {
         try {
@@ -158,7 +171,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
                 Bucket: privateBucket(),
                 Key: key,
                 Body: fileContent,
-                ContentType: contentTypeFor(fileName),
+                ...objectHeadersFor(fileName),
                 // Note: R2 doesn't support ACL in the same way as S3
             });
 
@@ -195,7 +208,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
                 Bucket: environment.r2.bucketName,
                 Key: key,
                 Body: fileContent,
-                ContentType: contentTypeFor(fileName),
+                ...objectHeadersFor(fileName),
                 // Keys are unique per upload, so browsers may keep the file a
                 // year (B8: PageSpeed "efficient cache lifetimes").
                 CacheControl: PUBLIC_CACHE_CONTROL,
@@ -229,7 +242,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
             const command = new PutObjectCommand({
                 Bucket: environment.r2.bucketName,
                 Key: key,
-                ContentType: contentTypeFor(fileName),
+                ...objectHeadersFor(fileName),
             });
 
             const uploadUrl = await getSignedUrl(r2ClientObj, command, { expiresIn });
@@ -498,6 +511,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
 }
 
 r2.contentTypeFor = contentTypeFor;
+r2.objectHeadersFor = objectHeadersFor;
 
 module.exports = r2;
 

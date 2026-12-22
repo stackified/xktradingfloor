@@ -18,13 +18,16 @@ exports.sendErrorResponse = (res, message = "Internal Server Error", status = 50
     if (customError === true) {
         response = { ...(typeof message === 'object' ? message : { message }) };
     } else {
-        const errMessage = {
+        const actualMessage = typeof message === 'object' && message?.message
+            ? message.message
+            : String(message);
+        // The internal text (database, storage, file paths) goes to the log.
+        // Clients see it only outside production.
+        console.error("Request failed:", actualMessage);
+        response = {
             message: "An error occurred. Please contact support or try again later.",
-            actualMessage: typeof message === 'object' && message?.message
-                ? message.message
-                : String(message)
+            ...(process.env.NODE_ENV !== "production" ? { actualMessage } : {}),
         };
-        response = errMessage;
     };
 
     if (typeof message === 'object') {

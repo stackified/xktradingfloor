@@ -1,5 +1,6 @@
 import React from "react";
 import { Helmet } from "react-helmet-async";
+import { safeJsonLd } from "../../utils/safeJsonLd.js";
 
 const SITE_URL = "https://xktradingfloor.com";
 const SITE_NAME = "XK Trading Floor";
@@ -82,7 +83,7 @@ function Seo({
 
       {jsonLdArray.map((data, i) => (
         <script type="application/ld+json" key={`jsonld-${i}`}>
-          {JSON.stringify(data)}
+          {safeJsonLd(data)}
         </script>
       ))}
     </Helmet>

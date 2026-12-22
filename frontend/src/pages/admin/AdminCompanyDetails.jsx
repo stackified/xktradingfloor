@@ -1,5 +1,5 @@
 import React from "react";
-import { repairStoredHtml } from "../../utils/richText.js";
+import { safeStoredHtml } from "../../utils/richText.js";
 import { isDesignedHtml } from "../../utils/designedHtml.js";
 import DesignedHtml from "../../components/shared/DesignedHtml.jsx";
 import { Helmet } from "react-helmet-async";
@@ -326,7 +326,7 @@ function AdminCompanyDetailsContent() {
                   ) : company.description ? (
                     <div
                       className="rich-text-content text-gray-300"
-                      dangerouslySetInnerHTML={{ __html: repairStoredHtml(company.description) }}
+                      dangerouslySetInnerHTML={{ __html: safeStoredHtml(company.description) }}
                     />
                   ) : (
                     <p className="text-gray-300">{company.details}</p>
