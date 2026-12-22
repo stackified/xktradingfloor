@@ -171,4 +171,23 @@ function readCompanyData(body = {}, existing = {}) {
 // Fields only an Admin may set (they move rankings).
 const ADMIN_ONLY_FIELDS = ["trusted", "scoreInputs"];
 
-module.exports = { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS };
+const licenceKey = (l) =>
+    [l?.regulator, l?.country, l?.licenceNumber].map((v) => String(v || "").trim().toLowerCase()).join("|");
+
+// The licence tier carries up to 35 of the 100 TrustScore points, so only an
+// Admin sets it. For anyone else a licence keeps the tier it already has on
+// the company; a new licence starts as "unverified".
+function lockLicenceTiers(licences, existingLicences = []) {
+    const known = new Map((existingLicences || []).map((l) => [licenceKey(l), l.tier]));
+    return licences.map((l) => ({ ...l, tier: known.get(licenceKey(l)) || "unverified" }));
+}
+
+// Fields a requester never sets on a company request: identity, ownership,
+// state, counters and everything that moves the ranking.
+const REQUEST_BLOCKED_FIELDS = [
+    "_id", "id", "addedBy", "adminId", "status", "createdAt", "updatedAt",
+    "trusted", "scoreInputs", "trustScore", "ratingsAggregate", "totalReviews",
+    "isDeleted", "logo", "logoThumb",
+];
+
+module.exports = { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, REQUEST_BLOCKED_FIELDS };

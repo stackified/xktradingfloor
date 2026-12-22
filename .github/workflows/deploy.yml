@@ -22,6 +22,10 @@ concurrency:
   group: deploy-bluehost
   cancel-in-progress: false
 
+# The job only reads the repository. It deploys with its own SSH key.
+permissions:
+  contents: read
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-24.04
@@ -46,11 +50,20 @@ jobs:
 
       - name: Install dependencies
         working-directory: ./frontend
-        run: npm ci || npm install
+        # The lockfile is the only source of versions. If it is out of sync
+        # the deploy stops here; it never falls back to unlocked versions.
+        run: npm ci
 
       - name: Build for production (base = /)
         working-directory: ./frontend
         run: npm run build:prod
+
+      # The sync below deletes server files the build did not make. A build
+      # that lost its page snapshots (backend asleep, API error) must not get
+      # that far: this step fails and the live site stays as it is.
+      - name: Check that the page snapshots were built
+        working-directory: ./frontend
+        run: node scripts/check-prerender.mjs
 
       # SSH + rsync is the main route: it resumes cleanly and only sends files
       # whose content changed. Bluehost's FTP server kept dropping the

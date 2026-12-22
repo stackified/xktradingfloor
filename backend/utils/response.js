@@ -22,11 +22,13 @@ exports.sendErrorResponse = (res, message = "Internal Server Error", status = 50
             ? message.message
             : String(message);
         // The internal text (database, storage, file paths) goes to the log.
-        // Clients see it only outside production.
+        // Clients see it only when NODE_ENV says development or test: a
+        // server with no NODE_ENV at all must not show it.
         console.error("Request failed:", actualMessage);
+        const showDetail = ["development", "test"].includes(process.env.NODE_ENV);
         response = {
             message: "An error occurred. Please contact support or try again later.",
-            ...(process.env.NODE_ENV !== "production" ? { actualMessage } : {}),
+            ...(showDetail ? { actualMessage } : {}),
         };
     };
 

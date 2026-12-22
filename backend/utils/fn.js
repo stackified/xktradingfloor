@@ -2,9 +2,15 @@ const mongoose = require("mongoose");
 
 const RESERVED_USER_SLUGS = new Set(["me", "verified-traders"]);
 
+// Page size: 10 by default, at most MAX_PAGE_SIZE. "0", a negative number or
+// text used to mean "no limit" and returned every row of a collection.
+const MAX_PAGE_SIZE = 1000;
+exports.MAX_PAGE_SIZE = MAX_PAGE_SIZE;
 exports.getPagination = (page, size) => {
-    const limit = size ? +size : 10;
-    const offset = page ? (page - 1) * limit : 0;
+    const wanted = Math.floor(Number(size));
+    const limit = Number.isFinite(wanted) && wanted > 0 ? Math.min(wanted, MAX_PAGE_SIZE) : 10;
+    const pageNumber = Math.floor(Number(page));
+    const offset = Number.isFinite(pageNumber) && pageNumber > 1 ? (pageNumber - 1) * limit : 0;
 
     return { limit, offset };
 };

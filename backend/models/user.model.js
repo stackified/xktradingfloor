@@ -163,23 +163,11 @@ const UserSchema = new Schema(
     }
 );
 
-UserSchema.pre("save", function save(next) {
-    const user = this;
-    if (!user.isModified("password")) {
-        return next();
-    }
-    bcrypt.genSalt(10, (err, salt) => {
-        if (err) {
-            return next(err);
-        }
-        bcrypt.hash(user.password, salt, (err, hash) => {
-            if (err) {
-                return next(err);
-            }
-            user.password = hash;
-            next();
-        });
-    });
+// Hashes a new or changed password. Promise style (no next callback): this
+// form works on Mongoose 8 and on Mongoose 9, which removed next() here.
+UserSchema.pre("save", async function hashPassword() {
+    if (!this.isModified("password")) return;
+    this.password = await bcrypt.hash(this.password, 10);
 });
 
 /**

@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { logout, syncUserFromCookie } from "../redux/slices/authSlice.js";
 import { getUserCookie } from "../utils/cookies.js";
+import { logoutRequest } from "../controllers/authController.js";
 import { getAssetPath } from "../utils/assets.js";
 import ImageWithFallback from "./shared/ImageWithFallback.jsx";
 import { useToast } from "../contexts/ToastContext.jsx";
@@ -442,6 +443,7 @@ function Header() {
                     </Link>
                     <button
                       onClick={() => {
+                        logoutRequest();
                         dispatch(logout());
                         setMenuOpen(false);
                         toast.success(
@@ -661,6 +663,7 @@ function Header() {
                     </Link>
                     <button
                       onClick={() => {
+                        logoutRequest();
                         dispatch(logout());
                         setOpen(false);
                         toast.success(

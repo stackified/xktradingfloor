@@ -2,6 +2,7 @@ const UserModel = require("../models/user.model");
 const constants = require("../utils/constants");
 const { sendErrorResponse, sendSuccessResponse } = require("../utils/response");
 const { getPagination, escapeRegex, isValidObjectId } = require("../utils/fn");
+const { publicUser, PRIVATE_USER_SELECT } = require("../utils/publicUser");
 
 exports.addAdminUser = async (req, res) => {
     try {
@@ -45,7 +46,7 @@ exports.addAdminUser = async (req, res) => {
         });
         const savedUser = await user.save();
 
-        return sendSuccessResponse(res, { data: savedUser });
+        return sendSuccessResponse(res, { data: publicUser(savedUser) });
     } catch (error) {
         return sendErrorResponse(res, error);
     }
@@ -72,7 +73,7 @@ exports.getAllUsers = async (req, res) => {
 
         const [users, totalItems] = await Promise.all([
             UserModel.find(query)
-                .select("-password")
+                .select(PRIVATE_USER_SELECT)
                 .sort({ createdAt: -1 })
                 .skip(offset)
                 .limit(limit)
@@ -128,8 +129,7 @@ exports.updateUserRole = async (req, res) => {
         user.role = role;
         await user.save();
 
-        const updated = user.toObject();
-        delete updated.password;
+        const updated = publicUser(user);
 
         return sendSuccessResponse(res, {
             message: "User role updated",
@@ -165,8 +165,7 @@ exports.updateUserStatus = async (req, res) => {
         user.isActive = isActive;
         await user.save();
 
-        const updated = user.toObject();
-        delete updated.password;
+        const updated = publicUser(user);
 
         return sendSuccessResponse(res, {
             message: "User status updated",

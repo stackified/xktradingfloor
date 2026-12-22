@@ -16,34 +16,55 @@ function getClientIp(req) {
     return req.clientIp || req.ip || "unknown";
 }
 
-async function consumeRateLimit(key, maxAttempts, windowMs) {
+// Counts one attempt and says if it is still inside the limit.
+//
+// The count is raised with one atomic $inc, so requests that arrive at the
+// same time cannot all read the old count and pass. The window is fixed: it
+// starts with the first attempt and ends windowMs later.
+async function hitRateLimit(key, maxAttempts, windowMs) {
     const now = Date.now();
-    let record = await RateLimitModel.findOne({ key });
+    const inWindow = await RateLimitModel.findOneAndUpdate(
+        { key, windowStart: { $gt: new Date(now - windowMs) } },
+        { $inc: { count: 1 } },
+        { new: true }
+    );
+    if (inWindow) {
+        const retryAfterMs = Math.max(0, new Date(inWindow.windowStart).getTime() + windowMs - now);
+        return { allowed: inWindow.count <= maxAttempts, retryAfterMs };
+    }
 
-    if (!record || record.windowStart.getTime() + windowMs <= now) {
+    // No record, or the old window is over: start a new window.
+    try {
         await RateLimitModel.findOneAndUpdate(
             { key },
-            { key, count: 1, windowStart: new Date(now), expiresAt: new Date(now + windowMs) },
+            { $set: { key, count: 1, windowStart: new Date(now), expiresAt: new Date(now + windowMs) } },
             { upsert: true, new: true }
         );
-        return { allowed: true };
+    } catch (error) {
+        // Two first attempts at the same moment: the unique key lets one
+        // insert win. The other one counts on the winner's record.
+        if (error && error.code === 11000) return hitRateLimit(key, maxAttempts, windowMs);
+        throw error;
     }
+    return { allowed: true, retryAfterMs: 0 };
+}
 
-    if (record.count >= maxAttempts) {
-        return { allowed: false, retryAfterMs: Math.max(0, record.expiresAt.getTime() - now) };
-    }
-
-    record.count += 1;
-    record.expiresAt = new Date(now + windowMs);
-    await record.save();
-    return { allowed: true };
+// Reads the limit without counting an attempt.
+async function peekRateLimit(key, maxAttempts, windowMs) {
+    const now = Date.now();
+    const record = await RateLimitModel.findOne({ key, windowStart: { $gt: new Date(now - windowMs) } });
+    if (!record || record.count < maxAttempts) return { allowed: true, retryAfterMs: 0 };
+    return {
+        allowed: false,
+        retryAfterMs: Math.max(0, new Date(record.windowStart).getTime() + windowMs - now),
+    };
 }
 
 function rateLimit(keyPrefix, maxAttempts, windowMs, getKey) {
     return async (req, res, next) => {
         let result;
         try {
-            result = await consumeRateLimit(
+            result = await hitRateLimit(
                 `${keyPrefix}:${getKey(req)}`,
                 maxAttempts,
                 windowMs
@@ -74,6 +95,8 @@ function rateLimit(keyPrefix, maxAttempts, windowMs, getKey) {
 module.exports = {
     getClientIp,
     rateLimit,
+    hitRateLimit,
+    peekRateLimit,
     // Public forms: 5 per IP per 10 minutes (B16 event sign-up, B20 contact).
     eventRegistrationLimiter: rateLimit(
         "event-register-ip",
@@ -100,17 +123,21 @@ module.exports = {
         60 * 60 * 1000,
         getClientIp
     ),
-    // Sign-in: 10 tries per IP per 15 minutes.
+    // Sign-in: 30 requests per IP per 15 minutes (an office shares one IP).
+    // Wrong passwords have a second, stricter limit per e-mail address in
+    // the login handler.
     loginLimiter: rateLimit(
         "login-ip",
-        10,
+        30,
         15 * 60 * 1000,
         getClientIp
     ),
-    // Sign-up: 5 new accounts per IP per hour.
+    // Sign-up: 30 requests per IP per hour. Created accounts have a second
+    // limit (5 per hour) in the sign-up handler, so form errors do not lock
+    // a visitor out.
     signupLimiter: rateLimit(
-        "signup-ip",
-        5,
+        "signup-attempt-ip",
+        30,
         60 * 60 * 1000,
         getClientIp
     ),

@@ -27,9 +27,14 @@ jobs:
           fail=0
           for path in / /reviews /how-we-rate /events /blog /sitemap-index.xml /llms.txt; do
             url="https://xktradingfloor.com${path}"
-            code=$(curl -s -o body.html -w '%{http_code}' --max-time 30 -A 'Mozilla/5.0 (XK Trading Floor uptime check)' "$url" || echo 000)
+            code=$(curl -s -D headers.txt -o body.html -w '%{http_code}' --max-time 30 -A 'Mozilla/5.0 (XK Trading Floor uptime check)' "$url" || echo 000)
             if [ "$code" != "200" ]; then
               echo "::error::$url answered $code"
+              # Diagnosis only (the result is still a failure): who answered?
+              # "server: cloudflare" with "cf-mitigated" means Cloudflare
+              # stopped this runner at the edge and the site itself was not
+              # asked. Without them the answer came from the origin.
+              grep -iE '^(server|cf-ray|cf-mitigated|cf-cache-status|location):' headers.txt | tr -d '\r' | sed 's/^/    /' || true
               fail=1
             elif ! grep -qi "xktradingfloor" body.html; then
               echo "::error::$url answered 200 but without XK Trading Floor content"

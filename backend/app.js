@@ -13,7 +13,10 @@ var app = express();
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'ejs');
 
-app.use(logger('dev'));
+// Request log. Values of sensitive query parameters (the password-reset
+// token) are not written to the log.
+logger.token('safe-url', (req) => require('./utils/safeLogUrl')(req.originalUrl || req.url));
+app.use(logger(':method :safe-url :status :response-time ms - :res[content-length]'));
 // Designed HTML pages can be several MB (B3).
 app.use(express.json({ limit: "5mb" }));
 app.use(express.urlencoded({ extended: false, limit: "5mb" }));
@@ -43,12 +46,23 @@ app.use(function (err, req, res, next) {
   res.locals.error = req.app.get('env') === 'development' ? err : {};
 
   // render the error page
-  res.status(err.status || 500);
   // res.render('error');
-  res.status(err.status || 500).json({
+  // A 4xx text is written for the client (404, a body that is too large or
+  // not JSON). Any other error text stays in the log.
+  const status = Number(err.status) || 500;
+  if (status >= 500) console.error('Unhandled error:', err.message);
+  res.status(status).json({
     success: false,
-    message: err.message
+    message: status < 500 ? err.message : 'An error occurred. Please contact support or try again later.'
   });
 });
+
+// A promise that rejects outside a try/catch (an async route or middleware)
+// is written to the log. It must not stop the server for every user.
+if (!process.listenerCount('unhandledRejection')) {
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled promise rejection:', reason && reason.message ? reason.message : reason);
+  });
+}
 
 module.exports = app;

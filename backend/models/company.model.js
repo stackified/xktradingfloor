@@ -94,9 +94,8 @@ addFormatFlag(CompanySchema, "description", "descriptionFormat");
 
 // B32: the score follows every change to the company, its licences, its
 // scores, platforms or (via the stored rating) its reviews.
-CompanySchema.pre('save', function syncTrustScore(next) {
+CompanySchema.pre('save', function syncTrustScore() {
     this.trustScore = computeTrustScore(this);
-    next();
 });
 
 // Public lists filter on status and category, newest first (B4).

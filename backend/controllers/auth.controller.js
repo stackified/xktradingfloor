@@ -6,11 +6,62 @@ const environment = require("../utils/environment");
 const constants = require("../utils/constants");
 const ModuleAcessModel = require("../models/permissions.model");
 const emailService = require("../services/email.service");
-const { getClientIp } = require("../middleware/rateLimit.middleware");
+const bcrypt = require("bcrypt");
+const { getClientIp, peekRateLimit, hitRateLimit } = require("../middleware/rateLimit.middleware");
+const { publicUser } = require("../utils/publicUser");
 const { validatePassword } = require("../utils/passwordPolicy");
 
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const RESET_REQUEST_COOLDOWN_MS = 2 * 60 * 1000;
+
+// Failed sign-ins per e-mail address: 10 in 15 minutes, counted over all
+// clients, so a password cannot be guessed from many addresses at once.
+const LOGIN_FAIL_MAX = 10;
+const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
+// New accounts per client: 5 in an hour. Only created accounts count.
+const SIGNUP_MAX = 5;
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+
+const SESSION_COOKIE = () => ({
+    domain: `.${environment.domain}`,
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+});
+
+// comparePassword as a promise. A bcrypt error rejects and reaches the
+// caller's try/catch; nothing runs in a callback after the handler returned.
+function passwordMatches(user, plain) {
+    return new Promise((resolve, reject) => {
+        user.comparePassword(plain, (err, isMatch) => (err ? reject(err) : resolve(!!isMatch)));
+    });
+}
+
+// A hash that matches no password. An unknown e-mail is compared with it, so
+// the reply takes as long as for a known one.
+let dummyHash = null;
+async function burnPasswordCheck(plain) {
+    try {
+        if (!dummyHash) dummyHash = await bcrypt.hash(crypto.randomBytes(16).toString("hex"), 10);
+        await bcrypt.compare(plain, dummyHash);
+    } catch (error) {
+        // Only timing matters here.
+    }
+}
+
+async function safeLimit(fn, ...args) {
+    try {
+        return await fn(...args);
+    } catch (error) {
+        console.error("Rate limit check failed:", error.message);
+        return { allowed: true };
+    }
+}
+
+function tooManyAttempts(res, result) {
+    res.setHeader("Retry-After", String(Math.ceil((result.retryAfterMs || 0) / 1000)));
+    return sendErrorResponse(res, "Too many attempts. Please wait and try again later.", 429, true, true);
+}
 
 // sign up
 exports.signup = async (req, res) => {
@@ -21,6 +72,10 @@ exports.signup = async (req, res) => {
         if (typeof email !== "string" || !email.trim()) {
             return sendErrorResponse(res, "Email is required.", 400, true, true);
         }
+        const signupKey = `signup-ip:${getClientIp(req)}`;
+        const signupLimit = await safeLimit(peekRateLimit, signupKey, SIGNUP_MAX, SIGNUP_WINDOW_MS);
+        if (!signupLimit.allowed) return tooManyAttempts(res, signupLimit);
+
         const existingUser = await UserModel.findOne({ email: email });
 
         if (existingUser && existingUser.isDeleted == true) {
@@ -49,11 +104,11 @@ exports.signup = async (req, res) => {
                 isActive: true
             });
             const savedUser = await user.save();
+            await safeLimit(hitRateLimit, signupKey, SIGNUP_MAX, SIGNUP_WINDOW_MS);
 
             emailService.sendWelcomeEmail(savedUser.email, savedUser.fullName).catch(err => console.error("Welcome email failed:", err));
 
-            const { password: _hash, ...safeUser } = savedUser.toJSON();
-            return sendSuccessResponse(res, { data: safeUser });
+            return sendSuccessResponse(res, { data: publicUser(savedUser) });
         } else {
             let msg;
             if (existingUser.isDeleted == true) {
@@ -97,16 +152,16 @@ exports.reactivateUser = async (req, res) => {
 
 exports.login = async (req, res) => {
     try {
-        res.clearCookie("token", {
-            domain: `.${environment.domain}`,
-            httpOnly: true,
-            secure: true,
-            sameSite: 'Lax'
-        });
+        res.clearCookie("token", SESSION_COOKIE());
         const { email, password } = req.body;
         if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
             return sendErrorResponse(res, "Email and password are required.", 400, true, true);
         }
+
+        const failKey = `login-fail:${email.trim().toLowerCase().slice(0, 254)}`;
+        const failLimit = await safeLimit(peekRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
+        if (!failLimit.allowed) return tooManyAttempts(res, failLimit);
+
         const user = await UserModel.findOne({ email }).select("+password");
 
         // One reply for "no such user" and "wrong password", and the password
@@ -114,12 +169,13 @@ exports.login = async (req, res) => {
         // password learns nothing about which accounts exist.
         const INVALID = "Invalid email or password";
         if (!user) {
+            await burnPasswordCheck(password);
+            await safeLimit(hitRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
             return sendErrorResponse(res, INVALID, 401, true, true);
         }
-        const passwordOk = await new Promise((resolve) => {
-            user.comparePassword(password, (err, isMatch) => resolve(!err && !!isMatch));
-        });
+        const passwordOk = await passwordMatches(user, password).catch(() => false);
         if (!passwordOk) {
+            await safeLimit(hitRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
             return sendErrorResponse(res, INVALID, 401, true, true);
         }
 
@@ -144,7 +200,7 @@ exports.login = async (req, res) => {
         }
 
         const permissions = await ModuleAcessModel.findOne({ userId: user._id });
-        const { password: hash, ...userData } = user.toJSON();
+        const userData = publicUser(typeof user.toJSON === "function" ? user.toJSON() : user);
         userData.id = userData?._id;
         userData.name = userData?.fullName;
 
@@ -155,13 +211,7 @@ exports.login = async (req, res) => {
                 { expiresIn: environment.jwt.expiredIn }
             );
 
-            res.cookie("token", token, {
-                httpOnly: true,
-                secure: true,
-                sameSite: 'Lax',
-                domain: `.${environment.domain}`,
-                maxAge: environment.cookie.expireMs
-            });
+            res.cookie("token", token, { ...SESSION_COOKIE(), maxAge: environment.cookie.expireMs });
 
             emailService.sendLoginNotification(user.email, {
                 time: new Date().toLocaleString(),
@@ -284,14 +334,15 @@ exports.validateResetToken = async (req, res) => {
 
 exports.resetpassword = async (req, res) => {
     try {
-        const rawToken = req.query.token || req.body.token;
+        // The body is preferred: a query string ends up in access logs.
+        const rawToken = req.body.token || req.query.token;
         const { newPassword, confirmPassword } = req.body;
 
-        if (!rawToken || !/^[a-f0-9]{64}$/i.test(rawToken)) {
+        if (typeof rawToken !== "string" || !/^[a-f0-9]{64}$/i.test(rawToken)) {
             return sendErrorResponse(res, "Reset token is required.", 400, true, true);
         }
 
-        if (!newPassword || !confirmPassword) {
+        if (typeof newPassword !== "string" || typeof confirmPassword !== "string" || !newPassword || !confirmPassword) {
             return sendErrorResponse(res, "New password and confirmation are required.", 400, true, true);
         }
 
@@ -322,35 +373,30 @@ exports.resetpassword = async (req, res) => {
             );
         }
 
-        user.comparePassword(newPassword, async (err, isMatch) => {
-            if (err) {
-                return sendErrorResponse(res, "Something went wrong while checking password.", 500, true, true);
-            }
+        let isMatch;
+        try {
+            isMatch = await passwordMatches(user, newPassword);
+        } catch (err) {
+            return sendErrorResponse(res, "Something went wrong while checking password.", 500, true, true);
+        }
+        if (isMatch) {
+            return sendErrorResponse(res, "New password cannot be the same as the old password.", 400, true, true);
+        }
 
-            if (isMatch) {
-                return sendErrorResponse(res, "New password cannot be the same as the old password.", 400, true, true);
-            }
+        user.resetPasswordExpiry = null;
+        user.resetPasswordToken = null;
+        user.password = newPassword;
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        await user.save();
 
-            user.resetPasswordExpiry = null;
-            user.resetPasswordToken = null;
-            user.password = newPassword;
-            user.tokenVersion = (user.tokenVersion || 0) + 1;
-            await user.save();
+        res.clearCookie("token", SESSION_COOKIE());
 
-            res.clearCookie("token", {
-                domain: `.${environment.domain}`,
-                httpOnly: true,
-                secure: true,
-                sameSite: "Lax",
-            });
+        emailService.sendSecurityAlert(user.email, {}).catch((err) =>
+            console.error("Security alert failed:", err)
+        );
 
-            emailService.sendSecurityAlert(user.email, {}).catch((err) =>
-                console.error("Security alert failed:", err)
-            );
-
-            return sendSuccessResponse(res, {
-                message: "Password reset successfully. You can now log in with your new password.",
-            });
+        return sendSuccessResponse(res, {
+            message: "Password reset successfully. You can now log in with your new password.",
         });
     } catch (error) {
         return sendErrorResponse(res, error);
@@ -360,58 +406,65 @@ exports.resetpassword = async (req, res) => {
 exports.updatepassword = async (req, res) => {
     try {
         // The account is the signed-in one. A userId in the body is ignored.
-        let { currentPassword, newPassword, confirmPassword } = req?.body;
+        const { currentPassword, newPassword, confirmPassword } = req.body || {};
         const userId = req.user._id;
-        if (typeof currentPassword !== "string" && currentPassword) {
-            return sendErrorResponse(res, { message: "Please Enter current Password" });
-        }
+        const bad = (message) => sendErrorResponse(res, message, 400, true, true);
 
-        if (newPassword != confirmPassword) {
-            return sendErrorResponse(res, { message: "newpasword and confirmPassword not matching" });
+        if (typeof currentPassword !== "string" || !currentPassword) {
+            return bad("Please enter your current password.");
         }
-        if (!currentPassword) {
-            return sendErrorResponse(res, { message: "Please Enter current Password" });
+        if (typeof newPassword !== "string" || typeof confirmPassword !== "string" || !newPassword || !confirmPassword) {
+            return bad("New password and confirmation are required.");
         }
-        if (!newPassword || !confirmPassword) {
-            return sendErrorResponse(res, { message: "newPassword and confirmPassword required" });
+        if (newPassword !== confirmPassword) {
+            return bad("New password and confirmation do not match.");
         }
 
         const passwordCheck = validatePassword(newPassword);
         if (!passwordCheck.valid) {
-            return sendErrorResponse(res, passwordCheck.errors[0], 400, true, true);
+            return bad(passwordCheck.errors[0]);
         }
 
         const user = await UserModel.findById(userId).select("+password");
-
         if (!user) {
-            return sendErrorResponse(res, { message: "User not found" });
+            return sendErrorResponse(res, "User not found", 404, true, true);
         }
 
-        user.comparePassword(currentPassword, async (err, isMatch) => {
-            if (err) {
-                return sendErrorResponse(res, "Something went wrong while checking password.", 500, true, true);
-            }
-            if (!isMatch) {
-                return sendErrorResponse(res, "Current password is incorrect.", 400, true, true);
-            }
+        let isMatch;
+        try {
+            isMatch = await passwordMatches(user, currentPassword);
+        } catch (err) {
+            return sendErrorResponse(res, "Something went wrong while checking password.", 500, true, true);
+        }
+        if (!isMatch) {
+            return bad("Current password is incorrect.");
+        }
 
-            if (isMatch && (newPassword == confirmPassword)) {
-                user.password = newPassword;
-                user.tokenVersion = (user.tokenVersion || 0) + 1;
-                await user.save();
+        user.password = newPassword;
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        // An open reset link must not outlive a password change.
+        user.resetPasswordToken = null;
+        user.resetPasswordExpiry = null;
+        await user.save();
 
-                res.clearCookie("token", {
-                    domain: `.${environment.domain}`,
-                    httpOnly: true,
-                    secure: true,
-                    sameSite: "Lax",
-                });
+        res.clearCookie("token", SESSION_COOKIE());
 
-                emailService.sendSecurityAlert(user.email, {}).catch(err => console.error("Security alert failed:", err));
-            }
-            return sendSuccessResponse(res, { message: "password updated Successfully" })
-        });
+        emailService.sendSecurityAlert(user.email, {}).catch(err => console.error("Security alert failed:", err));
+
+        return sendSuccessResponse(res, { message: "password updated Successfully" });
     } catch (error) {
-        return sendErrorResponse(res, { message: "Something Went Wrong" });
+        return sendErrorResponse(res, error);
+    }
+};
+
+// Sign-out. Raising the token version ends every session of this account
+// (all devices), so a copied token stops working too.
+exports.logout = async (req, res) => {
+    try {
+        await UserModel.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+        res.clearCookie("token", SESSION_COOKIE());
+        return sendSuccessResponse(res, { message: "Signed out." });
+    } catch (error) {
+        return sendErrorResponse(res, error);
     }
 };

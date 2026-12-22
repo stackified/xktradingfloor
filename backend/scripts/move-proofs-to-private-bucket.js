@@ -25,7 +25,9 @@ const {
     DeleteObjectCommand,
 } = require("@aws-sdk/client-s3");
 
-const PREFIX = "VerifiedTraderProofs/";
+// Every folder that holds private documents (see userProfile.controller.js
+// and traderReview.controller.js).
+const PREFIXES = ["VerifiedTraderProofs/", "VerifiedTraderPayouts/", "TraderReviewProofs/"];
 const apply = process.argv.includes("--apply");
 const source = environment.r2.bucketName;
 const target = environment.r2.privateBucketName;
@@ -46,9 +48,10 @@ const client = new S3Client({
 });
 
 (async () => {
-    let token;
     let moved = 0;
     let found = 0;
+    for (const PREFIX of PREFIXES) {
+    let token;
     do {
         const page = await client.send(new ListObjectsV2Command({
             Bucket: source,
@@ -77,10 +80,11 @@ const client = new S3Client({
         }
         token = page.IsTruncated ? page.NextContinuationToken : undefined;
     } while (token);
+    }
 
     console.log(apply
         ? `Done: ${moved} of ${found} proofs moved to ${target}.`
-        : `Dry run: ${found} proofs in ${source}/${PREFIX}. Run with --apply to move them.`);
+        : `Dry run: ${found} proofs in ${source} (${PREFIXES.join(", ")}). Run with --apply to move them.`);
 })().catch((error) => {
     console.error(error);
     process.exit(1);
