@@ -3,6 +3,11 @@ const router = express.Router();
 const blogController = require('../../../controllers/blog.controller');
 const pdfUpload = require("../../../middleware/file-upload.middleware");
 
+const constants = require('../../../utils/constants');
+const { authorization } = require('../../../middleware/authorization.middleware');
+const { signedInWriteLimiter } = require('../../../middleware/rateLimit.middleware');
+const adminOnly = authorization([constants.roles.admin]);
+
 router.post('/addblog',
     pdfUpload.fileUpload(
         "blogs",
@@ -22,6 +27,7 @@ router.post('/addblog',
 router.post('/getallblogs', blogController.getAllBlogs);
 router.get('/:blogid/getblogbyid', blogController.getBlogById);
 router.put('/:blogid/updateblog',
+    signedInWriteLimiter,
     pdfUpload.fileUpload(
         "blogs",
         ["pdf", "image"],
@@ -38,6 +44,7 @@ router.put('/:blogid/updateblog',
     ),
     blogController.updateBlog);
 router.delete('/:blogid/deleteblog', blogController.deleteBlog);
-router.delete('/:blogid/permanentdeleteblog', blogController.permanentDeleteBlog);
+// A permanent delete has no undo: Admin only.
+router.delete('/:blogid/permanentdeleteblog', signedInWriteLimiter, adminOnly, blogController.permanentDeleteBlog);
 
 module.exports = router;

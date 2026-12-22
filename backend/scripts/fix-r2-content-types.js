@@ -105,7 +105,9 @@ async function* listKeys(prefix) {
                         Key: key,
                         CopySource: `/${bucket}/${encodeURIComponent(key).replace(/%2F/g, "/")}`,
                         MetadataDirective: "REPLACE",
-                        ContentType: wanted,
+                        // Content type plus, for SVG and unknown types, the
+                        // download header (REPLACE would drop it).
+                        ...r2.objectHeadersFor(key),
                         // REPLACE drops user metadata unless re-supplied.
                         Metadata: head.Metadata || {},
                     })

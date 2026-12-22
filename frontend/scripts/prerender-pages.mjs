@@ -27,6 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { recordApi } from "./apiSnapshot.mjs";
+import { SNAPSHOT_BROWSER_ARGS, writePrerenderStatus } from "./prerenderShared.mjs";
 import { BLOG_CATEGORIES } from "../src/utils/blogCategories.js";
 import { eventPath } from "../src/utils/eventUrl.js";
 
@@ -129,10 +130,14 @@ async function dynamicPages() {
     const eventPages = docsOf(events)
       .filter((e) => OBJECT_ID.test(String(e._id || e.id || "")))
       .map((e) => eventPath(e).slice(1));
-    return { companyPages, eventPages };
+    // A list that did not arrive is an API failure: without it the pages of
+    // that kind are not built, and the deploy must not remove the live ones.
+    const apiOk = companies !== null && events !== null;
+    if (!apiOk) log(`API list missing (companies: ${companies !== null}, events: ${events !== null})`);
+    return { companyPages, eventPages, apiOk };
   } catch (e) {
     log(`API unreachable (${e.message}); static pages only`);
-    return { companyPages: [], eventPages: [] };
+    return { companyPages: [], eventPages: [], apiOk: false };
   }
 }
 
@@ -167,7 +172,7 @@ const server = http.createServer(async (req, res) => {
 const ABORT = /googlesyndication|googletagmanager|google-analytics|analytics\.google|doubleclick|adtrafficquality|pagead|clarity\.ms|fonts\.googleapis\.com|fonts\.gstatic\.com|youtube\.com\/embed|ytimg|myfxbook/i;
 const DEFAULT_TITLE_PREFIX = "XK Trading Floor | Trusted";
 
-const { companyPages, eventPages } = await dynamicPages();
+const { companyPages, eventPages, apiOk } = await dynamicPages();
 const pages = [...STATIC_PAGES, ...companyPages, ...eventPages];
 log(`${STATIC_PAGES.length} static, ${companyPages.length} company, ${eventPages.length} event pages`);
 
@@ -175,7 +180,7 @@ await new Promise((r) => server.listen(PORT, r));
 const browser = await puppeteer.launch({
   executablePath,
   headless: true,
-  args: ["--no-sandbox", "--disable-setuid-sandbox"],
+  args: SNAPSHOT_BROWSER_ARGS,
 });
 
 let written = 0;
@@ -237,3 +242,4 @@ try {
 }
 
 log(`${written}/${pages.length} pages prerendered${failed.length ? `; skipped: ${failed.join(", ")}` : ""}`);
+await writePrerenderStatus("pages", { apiOk, written, total: pages.length, note: failed.length ? `skipped: ${failed.join(", ")}` : "" });

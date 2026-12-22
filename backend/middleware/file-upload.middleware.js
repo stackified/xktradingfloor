@@ -1,8 +1,17 @@
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
+const nodePath = path;
 const dayjs = require("dayjs");
 const crypto = require("crypto");
+const os = require("os");
+const { strip } = require("./stripOperators.middleware");
+
+// Uploads wait here until they are sent to R2. The folder is outside the
+// served "public" folder: a file that is left behind (an early return, a
+// failed upload) must never be downloadable from the API host.
+const UPLOAD_TMP_ROOT = path.join(os.tmpdir(), "xk-uploads");
+exports.UPLOAD_TMP_ROOT = UPLOAD_TMP_ROOT;
 
 const mimeTypes = (mediaType) => {
     switch (mediaType) {
@@ -71,7 +80,7 @@ const mimeTypes = (mediaType) => {
 const dest = (path) => {
     return multer.diskStorage({
         destination: (req, file, cb) => {
-            const dir = `public/images/${path}/${dayjs().format("YYYY-MM")}`;
+            const dir = nodePath.join(UPLOAD_TMP_ROOT, String(path).replace(/[^a-zA-Z0-9_-]/g, "_"), dayjs().format("YYYY-MM"));
             if (!fs.existsSync(dir)) {
                 fs.mkdirSync(dir, { recursive: true });
             }
@@ -79,8 +88,10 @@ const dest = (path) => {
         },
         filename: (req, file, cb) => {
             const timestamp = Date.now();
-            const randomStr = crypto.randomBytes(4).toString("hex");
-            const safeName = file.originalname.replace(/ +/g, "_");
+            const randomStr = crypto.randomBytes(16).toString("hex");
+            // Keep letters, digits, dot, dash and underscore: the name becomes
+            // part of a file path here and of the storage key later.
+            const safeName = nodePath.basename(String(file.originalname || "file")).replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-120);
             cb(null, `${timestamp}-${randomStr}-${safeName}`);
         },
     });
@@ -123,6 +134,10 @@ const fileFilter = (mimeTypeArray) => {
 // size through.
 const LIMITS = { fieldSize: 5 * 1024 * 1024, fileSize: 10 * 1024 * 1024 };
 
+// Messages of our own filters. Any other error text (file system, storage)
+// stays in the log.
+const CLIENT_UPLOAD_ERRORS = ["invalid mime type", "Only certain file types are allowed!"];
+
 const LIMIT_MESSAGES = {
     LIMIT_FILE_SIZE: "That file is too large. The limit is 10 MB per file.",
     LIMIT_FIELD_VALUE: "That text is too long to save (5 MB limit).",
@@ -134,8 +149,16 @@ const LIMIT_MESSAGES = {
 // of letting them reach the generic 500 handler.
 const withReadableErrors = (upload) => (req, res, next) => {
     upload(req, res, (err) => {
-        if (!err) return next();
-        const message = (err instanceof multer.MulterError && LIMIT_MESSAGES[err.code]) || err.message || "Upload failed.";
+        if (!err) {
+            // multer has just built req.body from the multipart fields, after
+            // the global guard ran. Remove operator keys from it here.
+            strip(req.body);
+            return next();
+        }
+        let message = "Upload failed.";
+        if (err instanceof multer.MulterError) message = LIMIT_MESSAGES[err.code] || message;
+        else if (CLIENT_UPLOAD_ERRORS.includes(err.message)) message = err.message;
+        else console.error("Upload failed:", err.message);
         return res.status(400).json({ success: false, message });
     });
 };

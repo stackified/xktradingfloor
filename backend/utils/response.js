@@ -18,13 +18,18 @@ exports.sendErrorResponse = (res, message = "Internal Server Error", status = 50
     if (customError === true) {
         response = { ...(typeof message === 'object' ? message : { message }) };
     } else {
-        const errMessage = {
+        const actualMessage = typeof message === 'object' && message?.message
+            ? message.message
+            : String(message);
+        // The internal text (database, storage, file paths) goes to the log.
+        // Clients see it only when NODE_ENV says development or test: a
+        // server with no NODE_ENV at all must not show it.
+        console.error("Request failed:", actualMessage);
+        const showDetail = ["development", "test"].includes(process.env.NODE_ENV);
+        response = {
             message: "An error occurred. Please contact support or try again later.",
-            actualMessage: typeof message === 'object' && message?.message
-                ? message.message
-                : String(message)
+            ...(showDetail ? { actualMessage } : {}),
         };
-        response = errMessage;
     };
 
     if (typeof message === 'object') {

@@ -27,6 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { recordApi } from "./apiSnapshot.mjs";
+import { SNAPSHOT_BROWSER_ARGS, writePrerenderStatus } from "./prerenderShared.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DOCS = path.resolve(__dirname, "../docs");
@@ -138,10 +139,12 @@ try {
   slugs = await publishedSlugs();
 } catch (e) {
   log(`could not list published posts from ${API} (${e.message}); skipping`);
+  await writePrerenderStatus("blog", { apiOk: false, written: 0, total: 0, note: e.message });
   process.exit(0);
 }
 if (!slugs.length) {
   log("no published posts; skipping");
+  await writePrerenderStatus("blog", { apiOk: true, written: 0, total: 0 });
   process.exit(0);
 }
 
@@ -153,7 +156,7 @@ await new Promise((r) => server.listen(PORT, r));
 const browser = await puppeteer.launch({
   executablePath,
   headless: true,
-  args: ["--no-sandbox", "--disable-setuid-sandbox"],
+  args: SNAPSHOT_BROWSER_ARGS,
 });
 
 let written = 0;
@@ -208,3 +211,4 @@ try {
 const files = (await readdir(OUT_DIR)).filter((f) => f.endsWith(".html"));
 if (!files.length) await rm(OUT_DIR, { recursive: true, force: true });
 log(`${written}/${slugs.length} posts prerendered`);
+await writePrerenderStatus("blog", { apiOk: true, written, total: slugs.length });

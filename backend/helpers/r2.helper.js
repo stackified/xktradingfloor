@@ -1,5 +1,4 @@
 const fs = require("fs");
-const AWS = require("aws-sdk");
 const path = require("path");
 const environment = require("../utils/environment");
 const { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, HeadObjectCommand, ListObjectsV2Command, CopyObjectCommand, ListObjectsCommand } = require("@aws-sdk/client-s3");
@@ -57,8 +56,21 @@ const r2ClientObj = new S3Client({
 // through short-lived signed links. Until that bucket is configured they
 // stay in the main bucket, as before.
 const privateBucket = () => environment.r2.privateBucketName || environment.r2.bucketName;
+// Where a NEW private document goes. In production there is no fallback: a
+// broker statement or a payout proof is never written to the public bucket.
+// Reads keep the fallback above, so documents stored before the private
+// bucket existed can still be opened by staff.
+const privateBucketForUpload = () => {
+    if (environment.r2.privateBucketName) return environment.r2.privateBucketName;
+    if (process.env.NODE_ENV === "production") {
+        throw new Error("Private storage is not configured (R2_PRIVATE_BUCKET_NAME).");
+    }
+    return environment.r2.bucketName;
+};
 if (!environment.r2.privateBucketName) {
-    console.warn("WARNING: R2_PRIVATE_BUCKET_NAME is not set; private documents are stored in the public bucket.");
+    console.warn(process.env.NODE_ENV === "production"
+        ? "WARNING: R2_PRIVATE_BUCKET_NAME is not set; uploads of private documents are refused until it is set."
+        : "WARNING: R2_PRIVATE_BUCKET_NAME is not set; private documents are stored in the public bucket.");
 }
 
 // Public uploads never change under the same key (B8).
@@ -142,7 +154,20 @@ const CONTENT_TYPES = {
 };
 
 const contentTypeFor = (fileName) =>
-    CONTENT_TYPES[path.extname(String(fileName || "")).toLowerCase()] || "application/octet-stream";
+    CONTENT_TYPES[path.extname(String(fileName || "")).toLowerCase()] || "application/octet-stream";
+
+// Headers for an uploaded object. An SVG can hold script, and any signed-in
+// user can upload one, so it is stored as a download: <img src> still draws
+// it, but opening the file URL no longer runs it as a page on the asset
+// domain. Files of an unknown type (served as application/octet-stream) are
+// downloads too, so a browser never sniffs and renders them.
+const objectHeadersFor = (fileName) => {
+    const ContentType = contentTypeFor(fileName);
+    if (ContentType === "image/svg+xml" || ContentType === "application/octet-stream") {
+        return { ContentType, ContentDisposition: "attachment" };
+    }
+    return { ContentType };
+};
 
 const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => {
         try {
@@ -152,13 +177,14 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
             }
 
             const key = `${folder}/${fileName}`;
+            const bucket = privateBucketForUpload();
             const fileContent = fs.readFileSync(file);
 
             const command = new PutObjectCommand({
-                Bucket: privateBucket(),
+                Bucket: bucket,
                 Key: key,
                 Body: fileContent,
-                ContentType: contentTypeFor(fileName),
+                ...objectHeadersFor(fileName),
                 // Note: R2 doesn't support ACL in the same way as S3
             });
 
@@ -195,7 +221,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
                 Bucket: environment.r2.bucketName,
                 Key: key,
                 Body: fileContent,
-                ContentType: contentTypeFor(fileName),
+                ...objectHeadersFor(fileName),
                 // Keys are unique per upload, so browsers may keep the file a
                 // year (B8: PageSpeed "efficient cache lifetimes").
                 CacheControl: PUBLIC_CACHE_CONTROL,
@@ -229,7 +255,7 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
             const command = new PutObjectCommand({
                 Bucket: environment.r2.bucketName,
                 Key: key,
-                ContentType: contentTypeFor(fileName),
+                ...objectHeadersFor(fileName),
             });
 
             const uploadUrl = await getSignedUrl(r2ClientObj, command, { expiresIn });
@@ -498,6 +524,8 @@ const r2 = {    uploadPrivate: async (file, fileName, folder = "folderName") => 
 }
 
 r2.contentTypeFor = contentTypeFor;
+r2.objectHeadersFor = objectHeadersFor;
+r2.privateBucketForUpload = privateBucketForUpload;
 
 module.exports = r2;
 

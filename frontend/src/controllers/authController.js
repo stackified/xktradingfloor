@@ -1,4 +1,5 @@
 import api from "./api.js";
+import { getUserCookie } from "../utils/cookies.js";
 
 // Real backend API calls for authentication
 export async function signup({
@@ -51,15 +52,21 @@ export async function login({ email, password }) {
   }
 }
 
-export async function logoutRequest() {
+// Tells the server to end the session, so the token stops working at once
+// (it used to stay valid until it expired). Call this BEFORE the local state
+// is cleared: the token is read here, at call time. A failed call never
+// blocks the local sign-out.
+export function logoutRequest() {
+  let token = null;
   try {
-    // Backend should clear the httpOnly cookie
-    // For now, just return success - cookie clearing happens server-side
-    return { data: { success: true } };
+    token = getUserCookie()?.token || null;
   } catch (error) {
-    // Even if logout fails, we should clear local state
-    return { data: { success: true } };
+    token = null;
   }
+  if (!token) return Promise.resolve({ data: { success: true } });
+  return api
+    .post("/auth/logout", null, { headers: { Authorization: `Bearer ${token}` } })
+    .catch(() => ({ data: { success: false } }));
 }
 
 export async function forgotPassword({ email }) {
@@ -86,10 +93,12 @@ export async function validateResetToken(token) {
 
 export async function resetPassword({ token, newPassword, confirmPassword }) {
   try {
-    const response = await api.post(
-      `/auth/reset-password?token=${encodeURIComponent(token)}`,
-      { newPassword, confirmPassword }
-    );
+    // The token goes in the body: a query string ends up in access logs.
+    const response = await api.post("/auth/reset-password", {
+      token,
+      newPassword,
+      confirmPassword,
+    });
     return response.data;
   } catch (error) {
     throw error;
