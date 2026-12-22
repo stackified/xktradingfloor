@@ -17,7 +17,7 @@
     "clean": "rm -rf node_modules/.vite",
     "clean:win": "if exist node_modules\\.vite rmdir /s /q node_modules\\.vite",
     "check:hydration": "node scripts/check-hydration.mjs",
-    "test:unit": "node --test tests/unit/"
+    "test:unit": "node --test \"tests/unit/*.test.js\""
   },
   "dependencies": {
     "@heroicons/react": "^2.1.5",
