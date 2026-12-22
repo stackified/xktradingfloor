@@ -1,3 +1,4 @@
+const { rateLimit: expressRateLimit, ipKeyGenerator } = require("express-rate-limit");
 const { sendErrorResponse } = require("../utils/response");
 const RateLimitModel = require("../models/RateLimit.model");
 
@@ -95,7 +96,35 @@ function rateLimit(keyPrefix, maxAttempts, windowMs, getKey) {
     };
 }
 
+const tooMany = (req, res) =>
+    sendErrorResponse(res, "Too many attempts. Please wait and try again later.", 429, true, true);
+
+// Blog edits and staff account actions: 100 per signed-in user per 15 minutes,
+// counted together. Mount it after authentication and before any other work.
+// The count is in memory (one server instance) and restarts with the server.
+const signedInWriteLimiter = expressRateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => String(req.user?._id || ipKeyGenerator(getClientIp(req))),
+    handler: tooMany,
+});
+
+// Sign-out: 100 per IP per 15 minutes (an office shares one IP). It runs
+// before authentication, which reads the database.
+const logoutLimiter = expressRateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(getClientIp(req)),
+    handler: tooMany,
+});
+
 module.exports = {
+    signedInWriteLimiter,
+    logoutLimiter,
     getClientIp,
     rateLimit,
     hitRateLimit,

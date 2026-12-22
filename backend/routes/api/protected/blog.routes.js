@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const blogController = require('../../../controllers/blog.controller');
 const blogCommentController = require('../../../controllers/blogComment.controller');
-const { commentLimiter } = require('../../../middleware/rateLimit.middleware');
+const { commentLimiter, signedInWriteLimiter } = require('../../../middleware/rateLimit.middleware');
 const pdfUpload = require("../../../middleware/file-upload.middleware");
 
 router.post('/addblog',
@@ -27,6 +27,7 @@ router.post('/getmyblogs', blogController.getAllBlogs);
 router.get('/:blogid/getblogbyid', blogController.getBlogById);
 
 router.put('/:blogid/updateblog',
+    signedInWriteLimiter,
     pdfUpload.fileUpload(
         "blogs",
         ["pdf", "image"],

@@ -5,6 +5,7 @@ const userProfileController = require('../../../controllers/userProfile.controll
 const authController = require('../../../controllers/auth.controller');
 const constants = require('../../../utils/constants');
 const { authorization } = require('../../../middleware/authorization.middleware');
+const { signedInWriteLimiter } = require('../../../middleware/rateLimit.middleware');
 const adminOnly = authorization([constants.roles.admin]);
 
 // User management
@@ -15,7 +16,7 @@ router.post('/addAdminUser', adminOnly, userController.addAdminUser);
 router.put('/:userId/updaterole', adminOnly, userController.updateUserRole);
 router.put('/:userId/updatestatus', adminOnly, userController.updateUserStatus);
 // Undo an account deletion. This was a public route under /auth before.
-router.post('/reactivateUser', adminOnly, authController.reactivateUser);
+router.post('/reactivateUser', signedInWriteLimiter, adminOnly, authController.reactivateUser);
 
 // Verified trader admin flow
 router.get('/verified-trader/applications', userProfileController.listVerifiedTraderApplications);
