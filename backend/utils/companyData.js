@@ -190,4 +190,20 @@ const REQUEST_BLOCKED_FIELDS = [
     "isDeleted", "logo", "logoThumb",
 ];
 
-module.exports = { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, REQUEST_BLOCKED_FIELDS };
+// Removes every key that holds a dot, at any depth. The model expands a key
+// such as "a.b" into the nested field a.b, so a dotted key would pass a check
+// that looks at exact field names only.
+function dropDottedKeys(value, depth = 0) {
+    if (value === null || typeof value !== "object" || depth > 20) return value;
+    if (Array.isArray(value)) {
+        value.forEach((item) => dropDottedKeys(item, depth + 1));
+        return value;
+    }
+    for (const key of Object.keys(value)) {
+        if (key.includes(".")) delete value[key];
+        else dropDottedKeys(value[key], depth + 1);
+    }
+    return value;
+}
+
+module.exports = { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, REQUEST_BLOCKED_FIELDS, dropDottedKeys };

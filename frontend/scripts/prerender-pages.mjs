@@ -130,7 +130,11 @@ async function dynamicPages() {
     const eventPages = docsOf(events)
       .filter((e) => OBJECT_ID.test(String(e._id || e.id || "")))
       .map((e) => eventPath(e).slice(1));
-    return { companyPages, eventPages, apiOk: true };
+    // A list that did not arrive is an API failure: without it the pages of
+    // that kind are not built, and the deploy must not remove the live ones.
+    const apiOk = companies !== null && events !== null;
+    if (!apiOk) log(`API list missing (companies: ${companies !== null}, events: ${events !== null})`);
+    return { companyPages, eventPages, apiOk };
   } catch (e) {
     log(`API unreachable (${e.message}); static pages only`);
     return { companyPages: [], eventPages: [], apiOk: false };

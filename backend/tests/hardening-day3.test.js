@@ -219,3 +219,16 @@ test("the staff list script calls no write method", () => {
         assert.equal(code.includes(write), false, write);
     }
 });
+
+// ---- dotted field names -------------------------------------------------------------
+test("dotted field names are removed before a company is built", () => {
+    const { dropDottedKeys } = require("../utils/companyData");
+    const body = dropDottedKeys({
+        name: "Acme",
+        "scoreInputs.payouts": 5,
+        "licences.0.tier": "tier1",
+        licences: [{ regulator: "X", "tier.value": "tier1" }],
+        nested: { ok: 1, "a.b": 2 },
+    });
+    assert.deepEqual(body, { name: "Acme", licences: [{ regulator: "X" }], nested: { ok: 1 } });
+});

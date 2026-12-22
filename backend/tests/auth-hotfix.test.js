@@ -65,8 +65,13 @@ UserModel.prototype.save = async function save() {
 };
 PermissionsModel.findOne = async () => null;
 
-const inWindow = (record, filter) =>
-    !filter.windowStart || (record && record.windowStart > filter.windowStart.$gt);
+const inWindow = (record, filter) => {
+    if (!filter.windowStart) return true;
+    if (!record) return false;
+    if (filter.windowStart.$gt !== undefined) return record.windowStart > filter.windowStart.$gt;
+    if (filter.windowStart.$lte !== undefined) return record.windowStart <= filter.windowStart.$lte;
+    return true;
+};
 RateLimitModel.findOne = async (filter) => {
     const record = limits.get(filter.key);
     return record && inWindow(record, filter) ? record : null;
@@ -74,7 +79,12 @@ RateLimitModel.findOne = async (filter) => {
 // One step, as the database does it: find, change, return.
 RateLimitModel.findOneAndUpdate = async (filter, update, options = {}) => {
     let record = limits.get(filter.key);
-    if (filter.windowStart && !inWindow(record, filter)) return null;
+    if (filter.windowStart && !inWindow(record, filter)) {
+        if (!options.upsert) return null;
+        // An upsert that matches nothing inserts; the unique key refuses a
+        // second record with the same key.
+        if (record) throw Object.assign(new Error("duplicate key"), { code: 11000 });
+    }
     if (!record) {
         if (!options.upsert) return null;
         record = { key: filter.key, count: 0 };
@@ -492,4 +502,26 @@ test("update-password answers 400 for bad input and clears an open reset link", 
     assert.equal(calls.saved[0].resetPasswordToken, null);
     assert.equal(calls.saved[0].resetPasswordExpiry, null);
     assert.equal(calls.saved[0].tokenVersion, 1);
+});
+
+// ---- review of day 3 --------------------------------------------------------
+test("requests that arrive when a window has ended share one new window", async () => {
+    const { hitRateLimit } = require("../middleware/rateLimit.middleware");
+    limits.set("ended:test", { key: "ended:test", count: 9, windowStart: new Date(Date.now() - 120000) });
+    const results = await Promise.all(Array.from({ length: 20 }, () => hitRateLimit("ended:test", 5, 60000)));
+    assert.equal(results.filter((r) => r.allowed).length, 5);
+    assert.equal(limits.get("ended:test").count, 20);
+});
+
+test("wrong passwords from one address do not lock the owner out on another address", async () => {
+    const from = (ip, password) =>
+        fetch(base + "/auth/login", {
+            method: "POST",
+            headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+            body: JSON.stringify({ email: "user@example.test", password }),
+        });
+    nextUser = fakeUser();
+    for (let i = 0; i < 10; i++) assert.equal((await from("203.0.113.5", "wrong")).status, 401);
+    assert.equal((await from("203.0.113.5", "Right-Password-1")).status, 429);
+    assert.equal((await from("198.51.100.7", "Right-Password-1")).status, 200);
 });

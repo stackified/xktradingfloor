@@ -17,6 +17,9 @@ const RESET_REQUEST_COOLDOWN_MS = 2 * 60 * 1000;
 // Failed sign-ins per e-mail address: 10 in 15 minutes, counted over all
 // clients, so a password cannot be guessed from many addresses at once.
 const LOGIN_FAIL_MAX = 10;
+// All addresses together, per e-mail. High, so that one sender cannot lock
+// the owner out with a few wrong passwords.
+const LOGIN_FAIL_EMAIL_MAX = 100;
 const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
 // New accounts per client: 5 in an hour. Only created accounts count.
 const SIGNUP_MAX = 5;
@@ -158,9 +161,19 @@ exports.login = async (req, res) => {
             return sendErrorResponse(res, "Email and password are required.", 400, true, true);
         }
 
-        const failKey = `login-fail:${email.trim().toLowerCase().slice(0, 254)}`;
+        // Wrong passwords are counted per e-mail and sender address (10), so
+        // a stranger cannot lock the owner out, and per e-mail over all
+        // addresses (100), so many addresses cannot guess without end.
+        const emailKey = `login-fail:${email.trim().toLowerCase().slice(0, 254)}`;
+        const failKey = `${emailKey}|${getClientIp(req)}`;
         const failLimit = await safeLimit(peekRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
         if (!failLimit.allowed) return tooManyAttempts(res, failLimit);
+        const emailLimit = await safeLimit(peekRateLimit, emailKey, LOGIN_FAIL_EMAIL_MAX, LOGIN_FAIL_WINDOW_MS);
+        if (!emailLimit.allowed) return tooManyAttempts(res, emailLimit);
+        const countFailure = async () => {
+            await safeLimit(hitRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
+            await safeLimit(hitRateLimit, emailKey, LOGIN_FAIL_EMAIL_MAX, LOGIN_FAIL_WINDOW_MS);
+        };
 
         const user = await UserModel.findOne({ email }).select("+password");
 
@@ -170,12 +183,12 @@ exports.login = async (req, res) => {
         const INVALID = "Invalid email or password";
         if (!user) {
             await burnPasswordCheck(password);
-            await safeLimit(hitRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
+            await countFailure();
             return sendErrorResponse(res, INVALID, 401, true, true);
         }
         const passwordOk = await passwordMatches(user, password).catch(() => false);
         if (!passwordOk) {
-            await safeLimit(hitRateLimit, failKey, LOGIN_FAIL_MAX, LOGIN_FAIL_WINDOW_MS);
+            await countFailure();
             return sendErrorResponse(res, INVALID, 401, true, true);
         }
 

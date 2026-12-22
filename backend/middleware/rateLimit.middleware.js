@@ -33,16 +33,19 @@ async function hitRateLimit(key, maxAttempts, windowMs) {
         return { allowed: inWindow.count <= maxAttempts, retryAfterMs };
     }
 
-    // No record, or the old window is over: start a new window.
+    // No record, or the old window is over: start a new window. The filter
+    // matches an ended window only. When another request has just started
+    // the new window, nothing matches, the insert hits the unique key, and
+    // this request counts on that window.
     try {
         await RateLimitModel.findOneAndUpdate(
-            { key },
+            { key, windowStart: { $lte: new Date(now - windowMs) } },
             { $set: { key, count: 1, windowStart: new Date(now), expiresAt: new Date(now + windowMs) } },
             { upsert: true, new: true }
         );
     } catch (error) {
-        // Two first attempts at the same moment: the unique key lets one
-        // insert win. The other one counts on the winner's record.
+        // Two attempts at the same moment: the unique key lets one win.
+        // The other one counts on the winner's record.
         if (error && error.code === 11000) return hitRateLimit(key, maxAttempts, windowMs);
         throw error;
     }

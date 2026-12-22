@@ -6,7 +6,7 @@ const constants = require("../utils/constants");
 const r2 = require("../helpers/r2.helper");
 const { PUBLIC_USER_FIELDS, publicUser, plainExcerpt } = require("../utils/publicData");
 const { sanitizeHtml } = require("../utils/sanitizeHtml");
-const { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, REQUEST_BLOCKED_FIELDS } = require("../utils/companyData");
+const { CompanyInputError, readCompanyData, ADMIN_ONLY_FIELDS, lockLicenceTiers, dropDottedKeys, REQUEST_BLOCKED_FIELDS } = require("../utils/companyData");
 const { uploadOptionalPublic } = require("../utils/uploads");
 const { requestSiteRebuild } = require("../services/siteRebuild.service");
 
@@ -308,6 +308,7 @@ exports.createCompany = async (req, res) => {
         };
 
         const logoThumb = logo ? await uploadOptionalPublic(req, "logoThumb", "Companies") : "";
+        dropDottedKeys(req.body);
         const companyData = {
             ...req.body,
             ...structuredInput(req),
@@ -570,7 +571,7 @@ exports.requestCompanyAddition = async (req, res) => {
             logo = url;
         }
 
-        const requestBody = { ...(req.body || {}) };
+        const requestBody = dropDottedKeys({ ...(req.body || {}) });
         for (const field of REQUEST_BLOCKED_FIELDS) delete requestBody[field];
         // Licences, challenges and the other structured fields pass the same
         // checks as a staff edit. A requester's licence tier is "unverified".
