@@ -23,6 +23,7 @@
     "dotenv": "^17.3.1",
     "ejs": "^3.1.10",
     "express": "^4.22.3",
+    "express-rate-limit": "^8.7.6",
     "express-useragent": "^1.0.15",
     "helmet": "^8.1.0",
     "http-errors": "~1.6.3",
